@@ -21,10 +21,14 @@ import {
   Layers,
   Link as LinkIcon,
   FileSearch,
-  Monitor
+  Monitor,
+  Sparkles,
+  ArrowRight,
+  X,
+  AlertCircle
 } from 'lucide-react';
 import * as pdfjsLib from 'pdfjs-dist';
-import { analyzeMultiSource } from './services/geminiService';
+import { analyzeSources } from './services/geminiService';
 import { AnalysisResult, AnalysisHistory, InputSource } from './types';
 import MarkdownRenderer from './components/MarkdownRenderer';
 import InvestmentCharts from './components/InvestmentCharts';
@@ -34,7 +38,7 @@ import PresentationMode from './components/PresentationMode';
 pdfjsLib.GlobalWorkerOptions.workerSrc = `https://esm.sh/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs`;
 
 const App: React.FC = () => {
-  const [sources, setSources] = useState<InputSource[]>([{ id: '1', name: '主要分析資料', content: '', type: 'text' }]);
+  const [sources, setSources] = useState<InputSource[]>([{ id: '1', name: '文字分析區', content: '', type: 'text' }]);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [currentResult, setCurrentResult] = useState<AnalysisResult | null>(null);
   const [history, setHistory] = useState<AnalysisHistory[]>([]);
@@ -44,7 +48,7 @@ const App: React.FC = () => {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    const saved = localStorage.getItem('alpha_insight_history_v3');
+    const saved = localStorage.getItem('alpha_insight_history_v4');
     if (saved) setHistory(JSON.parse(saved));
   }, []);
 
@@ -52,14 +56,17 @@ const App: React.FC = () => {
     const newId = Date.now().toString();
     setSources([...sources, { 
       id: newId, 
-      name: type === 'url' ? '請輸入標的網址' : `資料來源 ${sources.length + 1}`, 
+      name: type === 'url' ? '網址連結' : `文字來源 ${sources.length + 1}`, 
       content: '', 
       type 
     }]);
   };
 
   const removeSource = (id: string) => {
-    if (sources.length === 1) return;
+    if (sources.length === 1) {
+      setSources([{ id: Date.now().toString(), name: '文字分析區', content: '', type: 'text' }]);
+      return;
+    }
     setSources(sources.filter(s => s.id !== id));
   };
 
@@ -102,7 +109,13 @@ const App: React.FC = () => {
               content,
               type: 'pdf'
             };
-            setSources(prev => [...prev, newSource]);
+            setSources(prev => {
+              // 如果只有一個空的初始來源，則替換它
+              if (prev.length === 1 && prev[0].content === '' && prev[0].type === 'text') {
+                return [newSource];
+              }
+              return [...prev, newSource];
+            });
           } catch (err) {
             setError(`PDF 解析失敗: ${file.name}`);
           }
@@ -117,7 +130,12 @@ const App: React.FC = () => {
             content,
             type: 'file'
           };
-          setSources(prev => [...prev, newSource]);
+          setSources(prev => {
+             if (prev.length === 1 && prev[0].content === '' && prev[0].type === 'text') {
+                return [newSource];
+              }
+              return [...prev, newSource];
+          });
         };
         reader.readAsText(file);
       }
@@ -125,38 +143,42 @@ const App: React.FC = () => {
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
-  const handleAnalyze = async () => {
-    const validSources = sources.filter(s => 
-      (s.type === 'url' && s.content.startsWith('http')) || s.content.trim().length > 5
-    );
+  const handleAnalyze = async (specificSources?: InputSource[]) => {
+    // 檢查是否有有效的來源內容
+    const targetSources = specificSources || sources.filter(s => {
+      if (s.type === 'url') return s.content.trim().startsWith('http');
+      if (s.type === 'pdf' || s.type === 'file') return s.content.trim().length > 0;
+      return s.content.trim().length > 10; // 文字來源至少要超過 10 個字才有分析意義
+    });
     
-    if (validSources.length === 0) {
-      setError("請提供有效的內容或 URL 進行交叉分析。");
+    if (targetSources.length === 0) {
+      setError("請先提供有效的分析資料：請至少上傳一個 PDF、貼上一個網址連結，或輸入一段產業情報文字。");
+      // 使用震動效果提醒（如果設備支援）
+      if (window.navigator.vibrate) window.navigator.vibrate(100);
       return;
     }
 
     setIsAnalyzing(true);
     setError(null);
     try {
-      const result = await analyzeMultiSource(validSources);
+      const result = await analyzeSources(targetSources);
       setCurrentResult(result);
       
+      const isCross = targetSources.length > 1;
       const newHistoryItem: AnalysisHistory = {
         id: Date.now().toString(),
-        title: validSources.length > 1 
-          ? `深度聯動分析 (${validSources.length} 來源)` 
-          : validSources[0].name,
-        sources: validSources,
+        title: isCross ? `交叉分析 (${targetSources.length})` : `專項解構: ${targetSources[0].name}`,
+        sources: targetSources,
         result,
         date: new Date().toLocaleDateString('zh-TW', { hour: '2-digit', minute: '2-digit' })
       };
 
-      const updatedHistory = [newHistoryItem, ...history].slice(0, 10);
+      const updatedHistory = [newHistoryItem, ...history].slice(0, 15);
       setHistory(updatedHistory);
-      localStorage.setItem('alpha_insight_history_v3', JSON.stringify(updatedHistory));
+      localStorage.setItem('alpha_insight_history_v4', JSON.stringify(updatedHistory));
       setActiveTab('insights');
     } catch (err: any) {
-      setError(err.message || '分析過程中發生錯誤');
+      setError(err.message || '分析失敗，請檢查網路或資料內容');
     } finally {
       setIsAnalyzing(false);
     }
@@ -169,7 +191,7 @@ const App: React.FC = () => {
   };
 
   return (
-    <div className="flex h-screen overflow-hidden text-slate-200">
+    <div className="flex h-screen overflow-hidden text-slate-200 bg-slate-950">
       {/* 簡報模式 Overlay */}
       {showPresentation && currentResult && (
         <PresentationMode 
@@ -181,12 +203,12 @@ const App: React.FC = () => {
       {/* Sidebar */}
       <aside className="w-80 bg-slate-900 border-r border-slate-800 flex flex-col hidden lg:flex">
         <div className="p-6 border-b border-slate-800 flex items-center gap-3">
-          <div className="w-10 h-10 bg-blue-600 rounded-lg flex items-center justify-center shadow-lg shadow-blue-900/40">
+          <div className="w-10 h-10 bg-blue-600 rounded-xl flex items-center justify-center shadow-lg shadow-blue-900/40">
             <Layers className="text-white" size={24} />
           </div>
           <div>
             <h1 className="font-bold text-lg tracking-tight">Alpha Insight</h1>
-            <p className="text-xs text-slate-500 uppercase tracking-widest font-semibold">Pro Intel Workstation</p>
+            <p className="text-[10px] text-blue-400 uppercase tracking-[0.2em] font-black">Professional Station</p>
           </div>
         </div>
 
@@ -204,10 +226,10 @@ const App: React.FC = () => {
               <button
                 key={item.id}
                 onClick={() => loadFromHistory(item)}
-                className="w-full text-left p-3 rounded-lg hover:bg-slate-800 border border-transparent hover:border-slate-700 transition-all group"
+                className="w-full text-left p-3 rounded-xl hover:bg-slate-800 border border-transparent hover:border-slate-700 transition-all group"
               >
-                <div className="text-sm font-medium text-slate-300 truncate group-hover:text-blue-400">{item.title}</div>
-                <div className="text-xs text-slate-500 mt-1">{item.date}</div>
+                <div className="text-xs font-bold text-slate-300 truncate group-hover:text-blue-400">{item.title}</div>
+                <div className="text-[10px] text-slate-500 mt-1 font-mono">{item.date}</div>
               </button>
             ))}
           </div>
@@ -215,100 +237,109 @@ const App: React.FC = () => {
       </aside>
 
       {/* Main Content */}
-      <main className="flex-1 flex flex-col relative overflow-hidden bg-slate-950">
+      <main className="flex-1 flex flex-col relative overflow-hidden">
         <header className="h-16 border-b border-slate-800 flex items-center justify-between px-8 bg-slate-900/50 backdrop-blur-md sticky top-0 z-10">
           <div className="flex items-center gap-2 text-slate-400">
             <FileSearch size={18} />
-            <span className="text-sm font-medium">多維度產業分析工作台</span>
+            <span className="text-sm font-bold tracking-tight">產業分析工作台 <span className="text-slate-600 mx-2">|</span> <span className="text-blue-500/80">Alpha Engine v4.0</span></span>
           </div>
           
           <div className="flex items-center gap-4">
             {currentResult && !isAnalyzing && (
               <button 
                 onClick={() => setShowPresentation(true)}
-                className="flex items-center gap-2 px-4 py-1.5 rounded-lg bg-blue-600/10 hover:bg-blue-600 text-blue-400 hover:text-white border border-blue-500/30 font-bold text-xs transition-all shadow-lg shadow-blue-900/10"
+                className="flex items-center gap-2 px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs transition-all shadow-lg shadow-blue-900/20"
               >
-                <Monitor size={14} /> 進入簡報展示模式
+                <Monitor size={14} /> 簡報模式
               </button>
             )}
             <button 
-              onClick={() => { setCurrentResult(null); setSources([{ id: '1', name: '主要分析資料', content: '', type: 'text' }]); }}
-              className="text-xs font-bold text-slate-400 hover:text-white flex items-center gap-1 px-3 py-1 rounded bg-slate-800 hover:bg-slate-700 transition-all"
+              onClick={() => { setCurrentResult(null); setSources([{ id: '1', name: '文字分析區', content: '', type: 'text' }]); }}
+              className="text-xs font-bold text-slate-400 hover:text-white flex items-center gap-1 px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 transition-all"
             >
               <Plus size={14} /> 重置
             </button>
           </div>
         </header>
 
-        <div className="flex-1 overflow-y-auto p-8 max-w-6xl mx-auto w-full">
+        <div className="flex-1 overflow-y-auto p-6 lg:p-10 max-w-7xl mx-auto w-full">
           {!currentResult && !isAnalyzing ? (
-            <div className="space-y-8 max-w-4xl mx-auto">
-              <div className="text-center">
-                <h2 className="text-4xl font-black text-white mb-4 tracking-tight">PDF 與即時網頁交叉分析</h2>
-                <p className="text-slate-400 text-lg">
-                  支援 PDF 財報解析與網址即時追蹤，AI 將從多份異質數據中提煉出關鍵阿爾法 (Alpha)。
+            <div className="space-y-10 animate-in fade-in slide-in-from-bottom-2 duration-500">
+              <div className="max-w-3xl">
+                <div className="flex items-center gap-2 mb-3">
+                  <Sparkles size={20} className="text-blue-400" />
+                  <span className="text-xs font-bold text-blue-500 uppercase tracking-[0.3em]">Multi-Intelligence Engine</span>
+                </div>
+                <h2 className="text-4xl lg:text-5xl font-black text-white mb-4 tracking-tighter">單一專項解構或多源交叉分析</h2>
+                <p className="text-slate-400 text-lg leading-relaxed">
+                  貼上網址、上傳 PDF 或直接輸入產業情報。系統將自動判斷分析模式，為您提煉市場未察覺的投資機會。
                 </p>
               </div>
               
-              <div className="space-y-4">
+              <div className="grid grid-cols-1 gap-6">
                 {sources.map((source, index) => (
-                  <div key={source.id} className="bg-slate-900 rounded-2xl border border-slate-800 shadow-xl overflow-hidden animate-in fade-in slide-in-from-top-2 duration-300">
-                    <div className="px-6 py-3 border-b border-slate-800 flex items-center justify-between bg-slate-800/30">
-                      <div className="flex items-center gap-2 flex-1">
-                        {source.type === 'pdf' ? <FileText size={16} className="text-red-400" /> : 
-                         source.type === 'url' ? <LinkIcon size={16} className="text-green-400" /> :
-                         <FileText size={16} className="text-blue-400" />}
+                  <div key={source.id} className="bg-slate-900 rounded-[2rem] border border-slate-800 shadow-2xl overflow-hidden group hover:border-blue-500/30 transition-all">
+                    <div className="px-8 py-4 border-b border-slate-800 flex items-center justify-between bg-slate-800/20">
+                      <div className="flex items-center gap-3 flex-1">
+                        <div className={`p-2 rounded-lg ${source.type === 'pdf' ? 'bg-red-500/10 text-red-400' : source.type === 'url' ? 'bg-green-500/10 text-green-400' : 'bg-blue-500/10 text-blue-400'}`}>
+                          {source.type === 'pdf' ? <FileText size={18} /> : source.type === 'url' ? <LinkIcon size={18} /> : <FileText size={18} />}
+                        </div>
                         <input 
                           type="text" 
                           value={source.name}
                           onChange={(e) => updateSourceName(source.id, e.target.value)}
-                          className="bg-transparent border-none focus:ring-0 text-sm font-bold text-slate-300 w-full"
-                          placeholder="來源標註..."
+                          className="bg-transparent border-none focus:ring-0 text-sm font-black text-slate-200 w-full placeholder-slate-700 uppercase tracking-widest"
+                          placeholder="來源名稱..."
                         />
                       </div>
-                      <div className="flex items-center gap-2">
-                        <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold uppercase tracking-widest bg-slate-700 text-slate-300`}>
-                          {source.type}
-                        </span>
-                        <button onClick={() => removeSource(source.id)} className="text-slate-500 hover:text-red-400 p-1">
-                          <Trash2 size={16} />
+                      <div className="flex items-center gap-4">
+                        <button 
+                          onClick={() => handleAnalyze([source])}
+                          className="text-[10px] font-black uppercase tracking-[0.2em] px-4 py-1.5 rounded-full bg-blue-600/10 text-blue-400 hover:bg-blue-600 hover:text-white transition-all border border-blue-500/20 flex items-center gap-2"
+                        >
+                          專項分析 <ArrowRight size={12} />
+                        </button>
+                        <button onClick={() => removeSource(source.id)} className="text-slate-600 hover:text-red-500 p-1 transition-colors">
+                          <Trash2 size={18} />
                         </button>
                       </div>
                     </div>
-                    {source.type === 'url' ? (
-                      <div className="p-6 bg-slate-900/50">
-                        <input 
-                          type="url"
+                    <div className="p-8">
+                      {source.type === 'url' ? (
+                        <div className="space-y-4">
+                          <input 
+                            type="url"
+                            value={source.content}
+                            onChange={(e) => updateSource(source.id, e.target.value)}
+                            placeholder="請貼上網址 (例如：鉅亨網、WSJ、財報狗...)"
+                            className="w-full bg-slate-950 border border-slate-800 rounded-2xl px-6 py-4 text-blue-400 focus:ring-1 focus:ring-blue-500 transition-all outline-none font-medium text-lg"
+                          />
+                          <p className="text-[10px] text-slate-600 font-bold uppercase tracking-widest flex items-center gap-2">
+                            <Globe size={12} /> 系統將聯網檢索此連結之實時數據與市場輿論
+                          </p>
+                        </div>
+                      ) : (
+                        <textarea
                           value={source.content}
                           onChange={(e) => updateSource(source.id, e.target.value)}
-                          placeholder="請輸入網址，例如: https://news.google.com/..."
-                          className="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-3 text-blue-400 focus:ring-1 focus:ring-blue-500 transition-all outline-none"
+                          placeholder={source.type === 'pdf' ? "PDF 內容已解析..." : "在此貼上新聞內容、財報段落或產業情報..."}
+                          className="w-full h-40 bg-transparent border-none focus:ring-0 text-slate-300 resize-none placeholder-slate-700 font-mono text-sm leading-relaxed"
                         />
-                        <p className="mt-2 text-[10px] text-slate-500 italic flex items-center gap-1">
-                          <Zap size={10} /> 系統將使用 Google Search 工具同步該網址之最新資訊。
-                        </p>
-                      </div>
-                    ) : (
-                      <textarea
-                        value={source.content}
-                        onChange={(e) => updateSource(source.id, e.target.value)}
-                        placeholder={source.type === 'pdf' ? "PDF 內容已提取於此，可手動補充..." : "貼上文字內容..."}
-                        className="w-full h-40 bg-transparent border-none focus:ring-0 text-slate-300 p-6 resize-none placeholder-slate-600 font-mono text-sm leading-relaxed"
-                      />
-                    )}
+                      )}
+                    </div>
                   </div>
                 ))}
                 
-                <div className="flex flex-wrap items-center justify-between gap-4 pt-4">
-                  <div className="flex items-center gap-2">
-                    <button onClick={() => addSource('text')} className="flex items-center gap-2 px-4 py-2 rounded-xl border border-slate-700 hover:bg-blue-500/10 text-slate-300 text-xs font-bold transition-all">
-                      <Plus size={14} /> 新增文字
+                <div className="flex flex-wrap items-center justify-between gap-6 py-4">
+                  <div className="flex items-center gap-3">
+                    <button onClick={() => addSource('text')} className="flex items-center gap-2 px-5 py-2.5 rounded-2xl border border-slate-800 bg-slate-900 hover:bg-slate-800 text-slate-300 text-xs font-bold transition-all">
+                      <Plus size={16} /> 文字
                     </button>
-                    <button onClick={() => addSource('url')} className="flex items-center gap-2 px-4 py-2 rounded-xl border border-slate-700 hover:bg-green-500/10 text-slate-300 text-xs font-bold transition-all">
-                      <LinkIcon size={14} /> 加入網址
+                    <button onClick={() => addSource('url')} className="flex items-center gap-2 px-5 py-2.5 rounded-2xl border border-slate-800 bg-slate-900 hover:bg-slate-800 text-slate-300 text-xs font-bold transition-all">
+                      <LinkIcon size={16} /> 網址
                     </button>
-                    <button onClick={() => fileInputRef.current?.click()} className="flex items-center gap-2 px-4 py-2 rounded-xl border border-slate-700 hover:bg-red-500/10 text-slate-300 text-xs font-bold transition-all">
-                      <Upload size={14} /> 上傳 PDF/文件
+                    <button onClick={() => fileInputRef.current?.click()} className="flex items-center gap-2 px-5 py-2.5 rounded-2xl border border-slate-800 bg-slate-900 hover:bg-slate-800 text-slate-300 text-xs font-bold transition-all">
+                      <Upload size={16} /> PDF/DOC
                     </button>
                     <input 
                       type="file" 
@@ -321,99 +352,75 @@ const App: React.FC = () => {
                   </div>
                   
                   <button
-                    onClick={handleAnalyze}
+                    onClick={() => handleAnalyze()}
                     disabled={isAnalyzing}
-                    className="flex items-center gap-3 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white px-10 py-4 rounded-2xl font-black transition-all shadow-2xl shadow-blue-900/40 transform hover:scale-105 active:scale-95"
+                    className="flex items-center gap-3 bg-white text-slate-950 px-12 py-5 rounded-[2rem] font-black transition-all shadow-2xl shadow-white/5 transform hover:scale-105 active:scale-95 disabled:opacity-50"
                   >
                     <Zap size={20} fill="currentColor" />
-                    執行深度交叉分析
+                    執行深度交叉解構
                   </button>
                 </div>
               </div>
             </div>
           ) : (
             <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-700">
-               {/* 來源圖標摘要 */}
-               {!isAnalyzing && (
-                 <div className="flex flex-wrap gap-2 mb-4">
-                   {sources.map((s, i) => (
-                     <div key={i} className={`px-3 py-1 bg-slate-900 border rounded-lg flex items-center gap-2 text-xs ${s.type === 'pdf' ? 'border-red-500/30' : s.type === 'url' ? 'border-green-500/30' : 'border-slate-800'}`}>
-                       {s.type === 'pdf' ? <FileText size={12} className="text-red-400" /> : 
-                        s.type === 'url' ? <LinkIcon size={12} className="text-green-400" /> :
-                        <FileText size={12} className="text-blue-400" />}
-                       <span className="text-slate-400 max-w-[150px] truncate">{s.name}</span>
-                     </div>
-                   ))}
-                 </div>
-               )}
-
-                <div className="bg-gradient-to-br from-blue-900/40 via-slate-900 to-slate-900 rounded-2xl p-8 border border-blue-500/30 shadow-2xl relative overflow-hidden">
-                  <div className="absolute top-0 right-0 p-8 opacity-10">
-                    <Layers size={120} />
-                  </div>
+                {/* 分析結果頂部摘要 */}
+                <div className="bg-gradient-to-br from-slate-900 to-slate-950 rounded-[2.5rem] p-10 border border-white/5 shadow-2xl relative overflow-hidden">
+                  <div className="absolute -top-24 -right-24 w-96 h-96 bg-blue-600/10 blur-[100px] rounded-full" />
                   <div className="relative z-10">
-                    <div className="flex items-center gap-3 mb-4">
-                      <span className="px-3 py-1 bg-blue-500/20 text-blue-400 text-xs font-bold rounded-full border border-blue-500/30 uppercase tracking-widest">
-                        Cross-Analysis Intelligence
+                    <div className="flex items-center gap-3 mb-6">
+                      <div className="px-4 py-1 bg-blue-500 text-white text-[10px] font-black rounded-full uppercase tracking-widest shadow-lg shadow-blue-500/20">
+                        {currentResult?.strategicVerdict.length && currentResult?.strategicVerdict.length > 20 ? "Strategy Verified" : "Insight Confirmed"}
+                      </div>
+                      <span className="text-xs font-bold text-slate-500 uppercase tracking-widest">
+                        {sources.length > 1 ? `交叉分析模式 (${sources.length} 個來源)` : `單源專項模式`}
                       </span>
                     </div>
-                    <h2 className="text-2xl md:text-4xl font-black text-white leading-tight">
-                      {isAnalyzing ? "正在檢索即時數據並解析 PDF..." : currentResult?.strategicVerdict}
+                    <h2 className="text-3xl md:text-5xl font-black text-white leading-[1.2] tracking-tighter max-w-4xl">
+                      {isAnalyzing ? "正在掃描產業鏈與模擬估值..." : currentResult?.strategicVerdict}
                     </h2>
-                    <div className="mt-6 flex flex-wrap gap-4">
-                       <div className="bg-slate-800/80 backdrop-blur-sm px-4 py-2 rounded-lg border border-slate-700 flex items-center gap-2">
-                         <Target className="text-blue-400" size={16} />
-                         <span className="text-sm font-medium">混合樣本：{sources.length} 組</span>
-                       </div>
-                       {!isAnalyzing && (
-                         <div className="flex items-center gap-2">
-                           <button onClick={() => setShowPresentation(true)} className="px-4 py-2 rounded-lg bg-blue-600 text-white hover:bg-blue-500 transition-colors text-sm font-bold flex items-center gap-2">
-                             <Monitor size={16} /> 展示報告簡報
-                           </button>
-                           <button onClick={() => setCurrentResult(null)} className="px-4 py-2 rounded-lg border border-slate-700 hover:bg-slate-800 transition-colors text-sm font-medium">
-                             修正資料源
-                           </button>
-                         </div>
-                       )}
-                    </div>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 lg:grid-cols-4 gap-8">
-                  <div className="lg:col-span-1 space-y-2">
+                <div className="grid grid-cols-1 lg:grid-cols-4 gap-10">
+                  {/* 選項卡導航 */}
+                  <div className="lg:col-span-1 space-y-3">
                     {[
-                      { id: 'insights', label: '多維洞察', icon: TrendingUp },
-                      { id: 'risks', label: '交叉風險', icon: ShieldAlert },
-                      { id: 'players', label: '聯動鏈發現', icon: Link2 },
-                      { id: 'playbook', label: '操盤指南', icon: PlayCircle },
+                      { id: 'insights', label: '核心解構', icon: TrendingUp, color: 'text-blue-400' },
+                      { id: 'risks', label: '交叉風險', icon: ShieldAlert, color: 'text-amber-500' },
+                      { id: 'players', label: '聯動發現', icon: Link2, color: 'text-purple-500' },
+                      { id: 'playbook', label: '操盤實戰', icon: PlayCircle, color: 'text-emerald-500' },
                     ].map((tab) => (
                       <button
                         key={tab.id}
                         onClick={() => setActiveTab(tab.id as any)}
-                        className={`w-full flex items-center justify-between p-4 rounded-xl border transition-all ${
+                        className={`w-full flex items-center justify-between p-5 rounded-2xl border transition-all ${
                           activeTab === tab.id 
-                            ? 'bg-blue-600/10 border-blue-500/50 text-blue-400 shadow-lg shadow-blue-900/20' 
+                            ? 'bg-white text-slate-950 border-white shadow-xl shadow-white/5' 
                             : 'bg-slate-900 border-slate-800 text-slate-500 hover:border-slate-700'
                         }`}
                       >
-                        <div className="flex items-center gap-3">
-                          <tab.icon size={18} />
-                          <span className="font-bold">{tab.label}</span>
+                        <div className="flex items-center gap-4">
+                          <tab.icon size={20} className={activeTab === tab.id ? 'text-slate-950' : tab.color} />
+                          <span className="font-black text-sm uppercase tracking-widest">{tab.label}</span>
                         </div>
                         {activeTab === tab.id && <ChevronRight size={18} />}
                       </button>
                     ))}
 
-                    {currentResult?.sources && currentResult.sources.length > 0 && (
-                      <div className="mt-8 p-4 bg-slate-900/50 rounded-xl border border-slate-800">
-                        <div className="flex items-center gap-2 text-xs font-bold text-slate-500 uppercase tracking-widest mb-4">
-                          <Globe size={14} /> AI 即時參考源
+                    {/* Grounding Sources */}
+                    {!isAnalyzing && currentResult?.sources && (
+                      <div className="mt-10 p-6 bg-slate-900/40 rounded-3xl border border-white/5">
+                        <div className="flex items-center gap-2 text-[10px] font-black text-slate-500 uppercase tracking-[0.3em] mb-4">
+                          <Globe size={14} /> 即時參考文獻
                         </div>
-                        <div className="space-y-3">
+                        <div className="space-y-4">
                           {currentResult.sources.map((source, idx) => (
-                            <a key={idx} href={source.uri} target="_blank" rel="noopener noreferrer" className="block text-[11px] text-blue-400 hover:text-blue-300 truncate flex items-center gap-1 group">
-                              <ExternalLink size={10} className="shrink-0" />
-                              <span className="truncate">{source.title}</span>
+                            <a key={idx} href={source.uri} target="_blank" rel="noopener noreferrer" className="group block">
+                              <div className="flex items-center gap-2 text-xs font-bold text-blue-400 group-hover:text-blue-300 truncate">
+                                <ExternalLink size={10} className="shrink-0" />
+                                <span className="truncate">{source.title}</span>
+                              </div>
                             </a>
                           ))}
                         </div>
@@ -421,58 +428,62 @@ const App: React.FC = () => {
                     )}
                   </div>
 
+                  {/* 內容顯示區 */}
                   <div className="lg:col-span-3">
-                    <div className="bg-slate-900 border border-slate-800 rounded-2xl p-8 shadow-xl relative min-h-[600px]">
+                    <div className="bg-slate-900/60 backdrop-blur-xl border border-white/5 rounded-[3rem] p-8 lg:p-12 shadow-2xl relative min-h-[600px]">
                       {isAnalyzing ? (
-                        <div className="flex flex-col items-center justify-center h-full py-24 space-y-6">
+                        <div className="flex flex-col items-center justify-center h-full py-24 space-y-8">
                           <div className="relative">
-                            <Loader2 className="animate-spin text-blue-500" size={64} />
-                            <div className="absolute inset-0 flex items-center justify-center">
-                              <Zap className="text-blue-400 animate-pulse" size={24} />
-                            </div>
+                            <div className="absolute inset-0 bg-blue-600/20 blur-[50px] rounded-full animate-pulse" />
+                            <Loader2 className="animate-spin text-blue-500 relative z-10" size={64} />
                           </div>
-                          <div className="text-center">
-                            <h3 className="text-xl font-bold text-white">資深分析師正深度解構中...</h3>
-                            <p className="text-slate-500 mt-2">正在同步分析 {sources.filter(s=>s.type==='pdf').length} 份 PDF 與即時網址內容</p>
+                          <div className="text-center space-y-2">
+                            <h3 className="text-2xl font-black text-white uppercase tracking-widest">解構中...</h3>
+                            <p className="text-slate-500 font-mono text-sm">Cross-referencing {sources.length} intelligence nodes</p>
                           </div>
                         </div>
                       ) : (
                         <div className="animate-in fade-in slide-in-from-right-4 duration-500">
                           {activeTab === 'insights' && (
-                            <div>
-                              <div className="flex items-center gap-2 mb-6 border-b border-slate-800 pb-4">
-                                <TrendingUp className="text-blue-500" />
-                                <h3 className="text-xl font-bold text-white">核心交叉洞察 (Cross Insights)</h3>
+                            <div className="space-y-6">
+                              <div className="flex items-center justify-between mb-8">
+                                <h3 className="text-3xl font-black text-white uppercase tracking-tighter italic">Key Insights</h3>
+                                <div className="h-0.5 flex-1 mx-8 bg-slate-800" />
                               </div>
                               <MarkdownRenderer content={currentResult?.keyInsights || ''} />
                             </div>
                           )}
                           {activeTab === 'risks' && (
-                            <div>
-                              <div className="flex items-center gap-2 mb-6 border-b border-slate-800 pb-4">
-                                <ShieldAlert className="text-amber-500" />
-                                <h3 className="text-xl font-bold text-white">隱性風險與二階效應</h3>
+                            <div className="space-y-6">
+                              <div className="flex items-center justify-between mb-8">
+                                <h3 className="text-3xl font-black text-white uppercase tracking-tighter italic text-amber-500">Risk Matrix</h3>
+                                <div className="h-0.5 flex-1 mx-8 bg-slate-800" />
                               </div>
                               <MarkdownRenderer content={currentResult?.hiddenRisks || ''} />
                             </div>
                           )}
                           {activeTab === 'players' && (
-                            <div>
-                              <div className="flex items-center gap-2 mb-6 border-b border-slate-800 pb-4">
-                                <Link2 className="text-purple-500" />
-                                <h3 className="text-xl font-bold text-white">聯動鏈地圖 (Asset Mapping)</h3>
+                            <div className="space-y-6">
+                              <div className="flex items-center justify-between mb-8">
+                                <h3 className="text-3xl font-black text-white uppercase tracking-tighter italic text-purple-500">Supply Mapping</h3>
+                                <div className="h-0.5 flex-1 mx-8 bg-slate-800" />
                               </div>
                               <MarkdownRenderer content={currentResult?.unsaidPlayers || ''} />
                             </div>
                           )}
                           {activeTab === 'playbook' && (
-                            <div>
-                              <div className="flex items-center gap-2 mb-6 border-b border-slate-800 pb-4">
-                                <PlayCircle className="text-emerald-500" />
-                                <h3 className="text-xl font-bold text-white">投資人實戰攻略 (Playbook)</h3>
+                            <div className="space-y-10">
+                              <div className="flex items-center justify-between">
+                                <h3 className="text-3xl font-black text-white uppercase tracking-tighter italic text-emerald-500">Investor Playbook</h3>
+                                <div className="h-0.5 flex-1 mx-8 bg-slate-800" />
                               </div>
                               <MarkdownRenderer content={currentResult?.investorPlaybook || ''} />
-                              <InvestmentCharts priceHistory={currentResult?.priceHistory || []} comparisonData={currentResult?.comparisonData || []} />
+                              <div className="pt-8 border-t border-slate-800">
+                                <InvestmentCharts 
+                                  priceHistory={currentResult?.priceHistory || []} 
+                                  comparisonData={currentResult?.comparisonData || []} 
+                                />
+                              </div>
                             </div>
                           )}
                         </div>
@@ -485,13 +496,15 @@ const App: React.FC = () => {
         </div>
 
         {error && (
-          <div className="absolute bottom-8 right-8 bg-slate-900 border-2 border-red-500/50 text-white p-4 rounded-2xl flex items-center gap-3 shadow-2xl animate-in fade-in slide-in-from-right-8 z-50">
-            <ShieldAlert className="text-red-500" size={24} />
-            <div className="max-w-xs">
-              <p className="text-sm font-bold">系統通知</p>
-              <p className="text-xs text-slate-400">{error}</p>
+          <div className="fixed bottom-10 right-10 bg-slate-900 border-2 border-red-500/50 text-white p-6 rounded-[2rem] flex items-center gap-4 shadow-[0_30px_60px_rgba(0,0,0,0.5)] animate-in fade-in slide-in-from-right-8 z-[200]">
+            <AlertCircle className="text-red-500 shrink-0" size={32} />
+            <div>
+              <p className="text-sm font-black uppercase tracking-widest text-red-500">操作提示 (Action Required)</p>
+              <p className="text-xs text-slate-300 mt-1 max-w-xs font-medium leading-relaxed">{error}</p>
             </div>
-            <button onClick={() => setError(null)} className="ml-4 text-xs font-bold text-slate-500 hover:text-white uppercase tracking-tighter">Dismiss</button>
+            <button onClick={() => setError(null)} className="ml-6 p-2 hover:bg-white/10 rounded-full transition-colors">
+              <X size={20} />
+            </button>
           </div>
         )}
       </main>
