@@ -22,12 +22,23 @@ export interface Source {
   uri: string;
 }
 
+export interface MetricNode {
+  name: string;
+  current: string;
+  threshold: string;
+  status: 'normal' | 'warning' | 'critical';
+  impact: string;
+}
+
 export interface AnalysisResult {
   keyInsights: string;
   hiddenRisks: string;
   unsaidPlayers: string;
   investorPlaybook: string;
   strategicVerdict: string;
+  successProbability: string; // 例如 "65%"
+  failureTriggers: string;    // 導致戰略失效的具體條件
+  metricsWatchlist: MetricNode[]; // 關鍵追蹤指標
   priceHistory: PricePoint[];
   comparisonData: ComparisonPoint[];
   sources?: Source[];

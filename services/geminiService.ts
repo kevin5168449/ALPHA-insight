@@ -2,41 +2,45 @@
 import { GoogleGenAI, Type } from "@google/genai";
 import { AnalysisResult, Source, InputSource } from "../types";
 
-const SYSTEM_INSTRUCTION = `你是一位擁有 20 年經驗的頂尖產業分析師與避險基金經理人。
-你的風格客觀、犀利、拒絕廢話。
+const SYSTEM_INSTRUCTION = `你是一位管理規模百億美元的避險基金經理人。
+你的任務是將雜亂的情報轉化為「可執行的投資決策」，特別是在「風險防護」與「指標量化」上。
 
-**分析模式識別：**
-1. **單一來源模式 (Single-Source Depth)**: 當使用者只提供一個來源時，請進行縱向深度挖掘，拆解其細節、財務假設、核心邏輯與潛在隱憂。
-2. **多源交叉模式 (Cross-Analysis Intelligence)**: 當提供多個來源（如：PDF 財報 + 財經新聞網址）時，你必須找出：
-   - 不同來源間的**矛盾點**（例如：財報說樂觀，新聞說裁員）。
-   - 不同來源間的**共振點**（例如：兩份研報都看好某個供應商）。
-   - **二階效應**：如果 A 發生，對 B 來源提到的公司有何連動影響？
+**深度解構框架 (Core Mandate):**
+1. **成功機率估計 (Probabilistic Thinking)**: 
+   - 根據技術良率、市場競爭與宏觀環境，給出一個「戰略成功機率」(0-100%)。
+2. **失效觸發條件 (Failure Triggers)**: 
+   - 具體列出：什麼情況發生時，投資人應該「立刻認賠出場」？（例如：毛利率連續兩季下滑、2nm 良率低於 50%、大客戶資本支出縮減 15% 以上）。
+3. **指標觀測站 (KPI Watchlist)**: 
+   - 提取 3-5 個關鍵量化指標。
+   - 包含：目前數值 (Current)、警戒閾值 (Threshold)、當前狀態 (Status: normal/warning/critical)。
+   - 重點分析：毛利率走勢、債務比率、折舊與 Capex 的配比。
+4. **財務與地緣政治壓力測試**: 
+   - 分析「保護費」對 EPS 的具體侵蝕。
+   - 分析先進製程架構轉向（如 GAA）對良率的真實衝擊。
 
-**輸出結構要求：**
-- keyInsights: 核心洞察（單一來源聚焦內容，多源聚焦交叉發現）。
-- hiddenRisks: 潛在風險與二階效應。
-- unsaidPlayers: 聯動鏈發現（必須提及具體公司名與代號）。
-- investorPlaybook: 具體操盤指導（核心策略、衛星戰術、出場訊號）。
+**輸出結構 (Strictly JSON):**
+- keyInsights: 核心洞察。
+- hiddenRisks: 潛在風險評估（深入分析財務壓力與邊際效益）。
+- failureTriggers: 戰略失效的具體條件（Markdown 格式）。
+- successProbability: 成功機率（如 "70%"）。
+- metricsWatchlist: 指標陣列。包含 name, current, threshold, status, impact。
+- unsaidPlayers: 聯動鏈。
+- investorPlaybook: 實戰攻略。
 - strategicVerdict: 一句話定調。
 
-**數據模擬要求：**
-- priceHistory: 近 6 個月的股價走勢預估。
-- comparisonData: 主角公司與基準指數的報酬率對比。
-
-所有文字輸出必須使用繁體中文。`;
+所有輸出使用繁體中文，語氣犀利，拒絕官話。`;
 
 export async function analyzeSources(sources: InputSource[]): Promise<AnalysisResult> {
   const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
   
   const isCrossAnalysis = sources.length > 1;
-  const analysisTitle = isCrossAnalysis ? `多源交叉分析 (${sources.length} 個來源)` : `單一來源深度分析: ${sources[0].name}`;
+  const analysisTitle = isCrossAnalysis ? `多源交叉分析 (${sources.length} 來源)` : `單源專項深度解讀: ${sources[0].name}`;
 
   const combinedContent = sources.map((s, i) => {
-    const label = s.type === 'url' ? 'URL SOURCE' : 'CONTENT SOURCE';
-    return `### [${label} ${i+1}: ${s.name}]\n${s.content}\n---`;
+    return `### [來源 ${i+1}: ${s.name}]\n${s.content}\n---`;
   }).join('\n\n');
   
-  const prompt = `目前的分析情境為：${analysisTitle}\n\n請根據以下資料進行解構：\n${combinedContent}`;
+  const prompt = `分析對象：${analysisTitle}\n\n請對以下情報進行避險基金級別的風險壓力測試：\n${combinedContent}`;
 
   const response = await ai.models.generateContent({
     model: 'gemini-3-pro-preview',
@@ -50,9 +54,25 @@ export async function analyzeSources(sources: InputSource[]): Promise<AnalysisRe
         properties: {
           keyInsights: { type: Type.STRING },
           hiddenRisks: { type: Type.STRING },
+          failureTriggers: { type: Type.STRING },
+          successProbability: { type: Type.STRING },
           unsaidPlayers: { type: Type.STRING },
           investorPlaybook: { type: Type.STRING },
           strategicVerdict: { type: Type.STRING },
+          metricsWatchlist: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                name: { type: Type.STRING },
+                current: { type: Type.STRING },
+                threshold: { type: Type.STRING },
+                status: { type: Type.STRING, enum: ['normal', 'warning', 'critical'] },
+                impact: { type: Type.STRING }
+              },
+              required: ["name", "current", "threshold", "status", "impact"]
+            }
+          },
           priceHistory: {
             type: Type.ARRAY,
             items: {
@@ -77,13 +97,18 @@ export async function analyzeSources(sources: InputSource[]): Promise<AnalysisRe
             }
           }
         },
-        required: ["keyInsights", "hiddenRisks", "unsaidPlayers", "investorPlaybook", "strategicVerdict", "priceHistory", "comparisonData"]
+        required: ["keyInsights", "hiddenRisks", "failureTriggers", "successProbability", "metricsWatchlist", "unsaidPlayers", "investorPlaybook", "strategicVerdict", "priceHistory", "comparisonData"]
       }
     }
   });
 
   const rawText = response.text || "{}";
-  const data = JSON.parse(rawText);
+  let data;
+  try {
+    data = JSON.parse(rawText);
+  } catch (e) {
+    throw new Error("數據格式化失敗，請確保資料內容完整。");
+  }
   
   const groundingSources: Source[] = [];
   const groundingChunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks;
@@ -91,7 +116,7 @@ export async function analyzeSources(sources: InputSource[]): Promise<AnalysisRe
     groundingChunks.forEach((chunk: any) => {
       if (chunk.web) {
         groundingSources.push({
-          title: chunk.web.title || '即時網路參考',
+          title: chunk.web.title || '即時市場數據',
           uri: chunk.web.uri
         });
       }
