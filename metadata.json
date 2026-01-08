@@ -1,0 +1,7 @@
+{
+  "name": "Copy of Alpha Insight Engine - 領航智投分析儀",
+  "description": "A high-end professional investment analysis tool that deconstructs industry data using a 5-step framework to provide actionable investment strategies.",
+  "requestFramePermissions": [
+    "camera"
+  ]
+}
