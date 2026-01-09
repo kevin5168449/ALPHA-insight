@@ -10,11 +10,43 @@ View your app in AI Studio: https://ai.studio/apps/drive/1fMqN3OKNAL5KTADqWJ-rhE
 
 ## Run Locally
 
-**Prerequisites:**  Node.js
+**Prerequisites:** Node.js (v18+)
 
+1.  **Clone the repository:**
+    ```bash
+    git clone https://github.com/kevin5168449/ALPHA-insight.git
+    cd ALPHA-insight
+    ```
 
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+2.  **Install dependencies:**
+    ```bash
+    npm install
+    ```
+
+3.  **Setup Environment Variables:**
+    - Create a `.env` file in the root directory (copy from `.env.local` if available).
+    - Add your Gemini API key:
+      ```
+      GEMINI_API_KEY=your_api_key_here
+      ```
+
+4.  **Run the app:**
+    ```bash
+    npm run dev
+    ```
+
+## Deployment
+
+This project is configured to automatically deploy to GitHub Pages when you push to the `main` branch.
+
+1.  Ensure you have enabled GitHub Pages in your repository settings:
+    - Go to **Settings** > **Pages**.
+    - Under **Build and deployment**, select **Source** as `Deploy from a branch` (or GitHub Actions if strictly using the workflow).
+    - If using the workflow provided (`.github/workflows/deploy.yml`), GitHub will handle the rest. Ideally, set **Source** to **GitHub Actions**.
+
+2.  Push your changes to `main`.
+    ```bash
+    git push origin main
+    ```
+
+3.  The workflow will build the project and deploy it to the `gh-pages` branch (or via the Actions artifact). Verification can be done in the **Actions** tab.
